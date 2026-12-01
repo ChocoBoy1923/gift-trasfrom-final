@@ -60,6 +60,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
+  const [generationSource, setGenerationSource] = useState<'gif' | 'optimize'>('gif')
   const [progress, setProgress] = useState<EncodeProgress | null>(null)
   const [result, setResult] = useState<GifResult | null>(null)
   const busy = generating || working || capturing
@@ -156,12 +157,13 @@ export default function App() {
     return `${outputSize.width} × ${outputSize.height} · ${frames.length}장 → ${count}프레임 · ${formatDuration(duration)} · ${loop}`
   }, [frames, outputSize.height, outputSize.width, settings])
 
-  const generate = async (exportSettings = settings) => {
+  const generate = async (exportSettings = settings, source: 'gif' | 'optimize' = 'gif') => {
     if (frames.length === 0 || busy) return
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     setGenerating(true)
+    setGenerationSource(source)
     setError(null)
     setNotice(null)
     setProgress({ current: 0, total: playbackFrameCount(frames.length, settings.playback) })
@@ -380,7 +382,10 @@ export default function App() {
       <AdvancedTools frames={frames} settings={settings} disabled={busy}
         onCrop={options => void processFrames(() => cropFrames(frames, options), { ...settings, widthMode: 'original', background: options.background })}
         onDownsize={downsize} onConvert={(format, frame) => void convert(format, frame)}
-        onOptimize={() => { const next = { ...settings, optimize: true, quality: 'max' as const }; setSettings(next); void generate(next) }}
+        onOptimize={() => { const next = { ...settings, optimize: true, quality: 'max' as const }; setSettings(next); void generate(next, 'optimize') }}
+        feedback={generationSource === 'optimize' && (generating || result || error) && <PreviewPanel
+          title="최적화 결과" hideGenerate canGenerate={false} generating={generating} progress={progress}
+          result={result} summary={summary} error={error} onGenerate={() => {}} onCancel={cancel} onDownload={download} />}
         onSpeed={factor => { applyEdit({ frames: speedFrames(frames, settings, factor), settings: { ...settings, firstHoldMs: Math.round(settings.firstHoldMs / factor), lastHoldMs: Math.round(settings.lastHoldMs / factor) } }); clearResult() }}
         onCut={(startMs, endMs) => { applyEdit({ frames: cutFrames(frames, settings, startMs, endMs), settings: { ...settings, playback: 'forward', firstHoldMs: 0, lastHoldMs: 0 } }); clearResult(); setSelected(new Set()) }} />
       {notice && <p className="notice">{notice}</p>}

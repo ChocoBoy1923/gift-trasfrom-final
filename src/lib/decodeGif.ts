@@ -7,6 +7,9 @@ export async function decodeGif(file: File, room: number): Promise<Frame[]> {
   if (file.size > 64 * 1024 * 1024) throw new Error(`${file.name}: GIF는 64MB 이하로 올려 주세요.`)
   const gif = parseGIF(await file.arrayBuffer())
   const blocks = gif.frames.filter(block => 'image' in block)
+  const extension = gif.frames.find(block => 'application' in block && ['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(block.application.id))
+  const repeatBytes = extension && 'application' in extension ? extension.application.blocks : undefined
+  const loopRepeat = repeatBytes && repeatBytes.length >= 3 ? repeatBytes[1] + repeatBytes[2] * 256 : -1
   const { width, height } = gif.lsd
   if (!blocks.length || !width || !height || width > 16384 || height > 16384 || width * height > 16777216) {
     throw new Error(`${file.name}: GIF 크기나 프레임을 읽을 수 없습니다.`)
@@ -45,10 +48,16 @@ export async function decodeGif(file: File, room: number): Promise<Frame[]> {
       ctx.drawImage(patch, frame.dims.left, frame.dims.top)
       outputCtx.clearRect(0, 0, output.width, output.height)
       outputCtx.drawImage(canvas, 0, 0, output.width, output.height)
+      const pixels = outputCtx.getImageData(0, 0, output.width, output.height).data
+      let opaque = true
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) { opaque = false; break }
       const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(
         value => value ? resolve(value) : reject(new Error('GIF 프레임을 읽지 못했습니다.')), 'image/png'))
       const decoded = await fileToFrame(new File([blob], `${file.name} · ${index + 1}`, { type: 'image/png' }))
-      result.push({ ...decoded, delayMs: Math.max(20, frame.delay || 100) })
+      result.push({ ...decoded, delayMs: Math.max(20, frame.delay || 100), sourceGif: {
+        file, index, frameCount: blocks.length, width, height, opaque, loopRepeat,
+        delayMs: block.gce ? block.gce.delay * 10 : 0,
+      } })
       if (frame.disposalType === 2) reset(frame.dims.left, frame.dims.top, patch.width, patch.height,
         block.gce?.extras.transparentColorGiven ?? false)
       else if (before) ctx.putImageData(before, 0, 0)

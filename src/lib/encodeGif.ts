@@ -53,6 +53,18 @@ export function exactPalette(rgba: Uint8Array): { palette: number[][]; index: Ui
   return { palette, index }
 }
 
+/** Only reuse bytes when every pixel-affecting and timing edit is absent. */
+export function unchangedOriginalGif(frames: Frame[], settings: GifSettings, overlays: TextOverlay[], width: number, height: number): File | null {
+  const source = frames[0]?.sourceGif
+  if (!source || source.frameCount !== frames.length || width !== source.width || height !== source.height ||
+    settings.playback !== 'forward' || settings.firstHoldMs !== 0 || settings.lastHoldMs !== 0 ||
+    loopRepeatValue(settings) !== source.loopRepeat || overlays.some(overlay => overlay.text.trim())) return null
+  const unchanged = frames.every((frame, index) => frame.sourceGif?.file === source.file && frame.sourceGif.index === index &&
+    frame.sourceGif.opaque && frame.sourceGif.delayMs >= 20 && frame.width === width && frame.height === height &&
+    frameDelayMs(frame, settings) === frame.sourceGif.delayMs)
+  return unchanged ? source.file : null
+}
+
 export async function encodeGif(options: {
   frames: Frame[]
   settings: GifSettings
@@ -130,7 +142,19 @@ export async function encodeGif(options: {
   const bytes = gif.bytes()
   const copy = new Uint8Array(bytes.byteLength)
   copy.set(bytes)
-  const blob = new Blob([copy.buffer], { type: 'image/gif' })
+  let blob = new Blob([copy.buffer], { type: 'image/gif' })
+  const sourceFile = frames[0]?.sourceGif?.file
+  const beforeBytes = sourceFile && frames.every(frame => frame.sourceGif?.file === sourceFile) ? sourceFile.size : undefined
+  let reusedOriginal = false
+  if (settings.optimize) {
+    const original = unchangedOriginalGif(frames, settings, overlays, width, height)
+    if (original && original.size <= blob.size) {
+      blob = original.slice(0, original.size, 'image/gif')
+      encodedCount = frames.length
+      durationMs = frames.reduce((sum, frame) => sum + frameDelayMs(frame, settings), 0)
+      reusedOriginal = true
+    }
+  }
   const url = URL.createObjectURL(blob)
 
   return {
@@ -140,5 +164,6 @@ export async function encodeGif(options: {
     height,
     frameCount: encodedCount,
     durationMs,
+    ...(settings.optimize ? { optimization: { beforeBytes, afterBytes: blob.size, reusedOriginal } } : {}),
   }
 }

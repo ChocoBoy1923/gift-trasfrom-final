@@ -4,7 +4,7 @@ import { parseGIF } from 'gifuct-js'
 import { decodeGif } from '../src/lib/decodeGif'
 import { fileToFrame, filesToFrames, revokeFrames } from '../src/lib/images'
 import { cropFrames, cropSize, cutFrames, sampleFrames, speedFrames, transformFrames } from '../src/lib/editor'
-import { encodeGif, exactPalette } from '../src/lib/encodeGif'
+import { encodeGif, exactPalette, unchangedOriginalGif } from '../src/lib/encodeGif'
 import { convertJpg, convertMp4 } from '../src/lib/convert'
 import { captureTimes, captureVideoFrames } from '../src/lib/video'
 import { createTextOverlay, drawTextOverlay, ensureFontsLoaded, remapCharColors } from '../src/lib/render'
@@ -36,6 +36,12 @@ function gifFile(count = 3, width = 64, height = 40): File {
   const gif = GIFEncoder(), palette = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]
   for (let i = 0; i < count; i++) gif.writeFrame(new Uint8Array(width * height).fill(i % 3), width, height, { palette, delay: [60, 140, 200][i % 3] })
   gif.finish(); return new File([new Uint8Array(gif.bytes()).buffer], `${count}-frames.gif`, { type: 'image/gif' })
+}
+function compactGifFile() {
+  const gif = GIFEncoder(), palette = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]
+  for (let i = 0; i < 3; i++) gif.writeFrame(new Uint8Array(64 * 40).fill(i), 64, 40,
+    { ...(i === 0 ? { palette } : {}), delay: [60, 140, 200][i], repeat: 0 })
+  gif.finish(); return new File([new Uint8Array(gif.bytes()).buffer], 'compact.gif', { type: 'image/gif' })
 }
 async function loadVideo(blob: Blob) {
   const url = URL.createObjectURL(blob), video = document.createElement('video')
@@ -239,6 +245,28 @@ try {
     const output = await encoder([{ ...frames[0], delayMs: 700000 }], { ...base, optimize: true })
     const result = await inspect(output)
     assert(result.frames.length === 2 && output.durationMs === 700000)
+  })
+  await check('Optimize keeps original GIF bytes when re-encoding would increase size', async () => {
+    const original = compactGifFile(), source = await decodeGif(original, 300); resources.push(...source)
+    const result = await encoder(source, { ...base, optimize: true })
+    URL.revokeObjectURL(result.url)
+    assert(result.blob.size <= original.size, `${result.blob.size} > ${original.size}`)
+    assert(result.optimization?.beforeBytes === original.size && result.optimization.reusedOriginal, 'original fallback not reported')
+    const a = new Uint8Array(await result.blob.arrayBuffer()), b = new Uint8Array(await original.arrayBuffer())
+    assert(a.length === b.length && a.every((v, i) => v === b[i]), 'source bytes not retained')
+  })
+  await check('Optimize original fallback rejects speed, direction, loop, hold and text edits', () => {
+    for (const settings of [{ ...base, playback: 'reverse' as const }, { ...base, loopMode: 'once' as const }, { ...base, firstHoldMs: 50 }]) {
+      assert(unchangedOriginalGif(frames, settings, [], 64, 40) === null)
+    }
+    assert(unchangedOriginalGif(speedFrames(frames, base, 2), base, [], 64, 40) === null)
+    assert(unchangedOriginalGif(frames, base, [createTextOverlay({ text: 'keep edit' })], 64, 40) === null)
+  })
+  await check('Optimize original fallback rejects reordered, removed and transformed frames', async () => {
+    assert(unchangedOriginalGif([...frames].reverse(), base, [], 64, 40) === null)
+    assert(unchangedOriginalGif(frames.slice(1), base, [], 64, 40) === null)
+    const rotated = await transformFrames(frames, 'half'); resources.push(...rotated)
+    assert(unchangedOriginalGif(rotated, base, [], 64, 40) === null)
   })
   await check('GIF empty input rejects cleanly', () => rejects(() => encoder([])))
   await check('GIF pre-canceled export rejects AbortError', async () => {
@@ -515,6 +543,24 @@ try {
     assert(app.downloads[1].name.endsWith('.jpg') && app.downloads[1].blob.type === 'image/jpeg')
     await until(() => !button(app, 'MP4로 변환·저장').matches(':disabled')); await click(app, 'MP4로 변환·저장'); await until(() => app.downloads.length === 3)
     assert(app.downloads[2].name.endsWith('.mp4') && app.downloads[2].blob.type === 'video/mp4')
+  })
+  await check('UI Optimize shows result and before/after size immediately below its own controls', async () => {
+    const app = await openApp(); await upload(app, [compactGifFile()]); await click(app, '원본')
+    await click(app, 'Optimize · 최적화'); await click(app, 'Optimize 적용·GIF 생성')
+    await until(() => !!app.d.querySelector('.advanced-tools .optimize-result .result-meta'))
+    const panel = app.d.querySelector('.advanced-tools .optimize-result')!
+    assert(panel.textContent!.includes('원본 입력') && panel.textContent!.includes('원본 유지'))
+    await click(app, '최적화 GIF 다운로드'); await until(() => app.downloads.length === 1)
+    assert(app.downloads[0].blob.size === compactGifFile().size)
+  })
+  await check('UI Optimize progress cancellation remains enabled outside disabled edit controls', async () => {
+    const app = await openApp(); await upload(app, [gifFile(60)])
+    await click(app, 'Optimize · 최적화'); button(app, 'Optimize 적용·GIF 생성').click()
+    await until(() => !!app.d.querySelector('.advanced-tools .optimize-result .progress-card button'))
+    const cancel = app.d.querySelector<HTMLButtonElement>('.advanced-tools .optimize-result .progress-card button')!
+    assert(!cancel.matches(':disabled'), 'cancel inherited disabled fieldset')
+    cancel.click(); await until(() => !button(app, 'GIF 생성하기').disabled)
+    assert(!app.d.querySelector('.advanced-tools .optimize-result .gif'))
   })
   await check('UI generation cancel and successful retry', async () => {
     const app = await openApp(); await upload(app, [gifFile(60)])

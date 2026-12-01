@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cropSize, drawCrop, type CropOptions } from '../lib/editor'
 import { frameDelayMs, playbackFrameCount } from '../lib/format'
 import type { Frame, GifSettings } from '../types'
@@ -10,6 +10,7 @@ type Props = {
   onCrop: (options: CropOptions) => void; onDownsize: (options: DownsizeOptions) => void
   onConvert: (format: 'mp4' | 'jpg', frame: number) => void
   onOptimize: () => void; onSpeed: (factor: number) => void; onCut: (startMs: number, endMs: number) => void
+  feedback?: ReactNode
 }
 const TOOLS: [Tool, string][] = [['crop', 'Crop · 비율 자르기'], ['downsize', 'Downsizing · 용량 줄이기'], ['convert', 'Format Convert · 형식 변환'], ['optimize', 'Optimize · 최적화'], ['speed', 'Speed · 속도'], ['cut', 'Cut · 구간 자르기']]
 
@@ -98,5 +99,6 @@ export function AdvancedTools(props: Props) {
         <button className="btn btn-primary" disabled={blocked || cutEnd - cutStart < 0.02} onClick={() => { props.onCut(cutStart * 1000, cutEnd * 1000); setStart(0); setEnd(null) }}>선택 구간만 남기기</button>
       </>}
     </fieldset>}
+    {tool === 'optimize' && props.feedback}
   </section>
 }

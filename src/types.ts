@@ -14,6 +14,16 @@ export type Frame = {
   image: HTMLImageElement
   /** Display time for this image; falls back to the global speed when unset. */
   delayMs?: number
+  sourceGif?: {
+    file: File
+    index: number
+    frameCount: number
+    width: number
+    height: number
+    delayMs: number
+    opaque: boolean
+    loopRepeat: number
+  }
 }
 
 export type GifSettings = {
@@ -57,6 +67,7 @@ export type EncodeProgress = {
 }
 
 export type GifResult = {
+  optimization?: { beforeBytes?: number; afterBytes: number; reusedOriginal: boolean }
   blob: Blob
   url: string
   width: number
