@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from 'react'
+import { useState, type DragEvent } from 'react'
 import { MAX_FRAME_DELAY_MS, MIN_FRAME_DELAY_MS } from '../lib/format'
 import type { Frame } from '../types'
 
@@ -31,11 +31,7 @@ function DelayInput({
   disabled?: boolean
   onChange: (delayMs: number | undefined) => void
 }) {
-  const [draft, setDraft] = useState(frame.delayMs === undefined ? '' : toSeconds(frame.delayMs))
-
-  useEffect(() => {
-    setDraft(frame.delayMs === undefined ? '' : toSeconds(frame.delayMs))
-  }, [frame.delayMs])
+  const [draft, setDraft] = useState<string | null>(null)
 
   const parse = (value: string): number | undefined | null => {
     if (value.trim() === '') return undefined
@@ -51,7 +47,7 @@ function DelayInput({
   }
 
   const normalize = () => {
-    setDraft(frame.delayMs === undefined ? '' : toSeconds(frame.delayMs))
+    setDraft(null)
   }
 
   const custom = frame.delayMs !== undefined
@@ -64,10 +60,11 @@ function DelayInput({
           type="number"
           inputMode="decimal"
           min={MIN_FRAME_DELAY_MS / 1000}
-          max={MAX_FRAME_DELAY_MS / 1000}
-          step={0.1}
+          max={Math.max(MAX_FRAME_DELAY_MS, frame.delayMs ?? 0) / 1000}
+          step={0.01}
           placeholder={toSeconds(defaultDelayMs)}
-          value={draft}
+          value={draft ?? (frame.delayMs === undefined ? '' : toSeconds(frame.delayMs))}
+          onFocus={() => setDraft(frame.delayMs === undefined ? '' : toSeconds(frame.delayMs))}
           disabled={disabled}
           aria-label={`${frame.name} 표시 시간(초)`}
           onChange={(event) => edit(event.target.value)}

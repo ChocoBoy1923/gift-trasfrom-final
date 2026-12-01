@@ -90,6 +90,7 @@ export function resizeFrames(frames: Frame[], maxWidth: number): Promise<Frame[]
 }
 
 export function sampleFrames(frames: Frame[], settings: GifSettings, step: number): Frame[] {
+  if (!Number.isFinite(step) || step < 1) throw new Error('프레임 간격을 확인해 주세요.')
   step = Math.max(1, Math.floor(step))
   const result: Frame[] = []
   for (let i = 0; i < frames.length; i += step) {
@@ -104,12 +105,12 @@ export function speedFrames(frames: Frame[], settings: GifSettings, factor: numb
 }
 
 export function cutFrames(frames: Frame[], settings: GifSettings, startMs: number, endMs: number): Frame[] {
-  if (!(endMs > startMs) || startMs < 0) throw new Error('시작과 끝 시간을 확인해 주세요.')
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !(endMs > startMs) || startMs < 0) throw new Error('시작과 끝 시간을 확인해 주세요.')
   let cursor = 0
   return frames.flatMap(frame => {
     const delay = frameDelayMs(frame, settings)
     const overlap = Math.min(cursor + delay, endMs) - Math.max(cursor, startMs)
     cursor += delay
-    return overlap > 0 ? [{ ...frame, delayMs: Math.max(20, overlap) }] : []
+    return overlap > 0.001 ? [{ ...frame, delayMs: Math.max(20, overlap) }] : []
   })
 }

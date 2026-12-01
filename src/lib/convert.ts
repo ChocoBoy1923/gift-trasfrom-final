@@ -16,28 +16,34 @@ function draw(ctx: CanvasRenderingContext2D, frame: Frame, options: ConvertOptio
 }
 
 export async function convertJpg(options: ConvertOptions, frameIndex: number): Promise<Blob> {
+  options.signal?.throwIfAborted()
   const sequence = playbackSequence(options.frames, options.settings.playback)
   const frame = sequence[frameIndex]
   if (!frame) throw new Error('저장할 프레임을 선택해 주세요.')
-  await ensureFontsLoaded(options.overlays)
+  await ensureFontsLoaded(options.overlays, options.signal)
+  options.signal?.throwIfAborted()
   const size = resolveOutputSize(options.frames, options.settings)
   const canvas = document.createElement('canvas')
   canvas.width = size.width; canvas.height = size.height
   draw(canvas.getContext('2d')!, frame, options, frameIndex, sequence.length)
-  return new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('JPG 변환에 실패했습니다.')), 'image/jpeg', 0.95))
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('JPG 변환에 실패했습니다.')), 'image/jpeg', 0.95))
+  options.signal?.throwIfAborted()
+  return blob
 }
 
 export async function convertMp4(options: ConvertOptions): Promise<Blob> {
+  options.signal?.throwIfAborted()
   const sequence = playbackSequence(options.frames, options.settings.playback)
   if (!sequence.length) throw new Error('GIF나 이미지를 먼저 불러와 주세요.')
   const size = resolveOutputSize(options.frames, options.settings)
-  const width = Math.max(2, Math.ceil(size.width / 2) * 2)
-  const height = Math.max(2, Math.ceil(size.height / 2) * 2)
+  const width = Math.max(16, Math.ceil(size.width / 2) * 2)
+  const height = Math.max(16, Math.ceil(size.height / 2) * 2)
   const quality = new Quality('high')
   if (!await canEncodeVideo('avc', { width, height, quality })) {
     throw new Error('이 브라우저는 MP4(H.264) 인코딩을 지원하지 않습니다. 최신 Chrome 또는 Edge에서 다시 시도해 주세요.')
   }
-  await ensureFontsLoaded(options.overlays)
+  await ensureFontsLoaded(options.overlays, options.signal)
+  options.signal?.throwIfAborted()
   const canvas = document.createElement('canvas')
   canvas.width = width; canvas.height = height
   const ctx = canvas.getContext('2d')!

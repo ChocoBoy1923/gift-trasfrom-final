@@ -27,8 +27,9 @@ export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`
   const seconds = ms / 1000
   if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}초`
-  const minutes = Math.floor(seconds / 60)
-  const rest = Math.round(seconds % 60)
+  const roundedSeconds = Math.round(seconds)
+  const minutes = Math.floor(roundedSeconds / 60)
+  const rest = roundedSeconds % 60
   return `${minutes}분 ${rest}초`
 }
 
@@ -45,7 +46,7 @@ export function playbackFrameCount(count: number, playback: Playback): number {
 export function loopRepeatValue(settings: GifSettings): number {
   if (settings.loopMode === 'infinite') return 0
   if (settings.loopMode === 'once') return -1
-  return Math.max(0, settings.loopCount - 1)
+  return Math.min(99, Math.max(2, Math.trunc(Number.isFinite(settings.loopCount) ? settings.loopCount : 2))) - 1
 }
 
 export function resolveOutputSize(frames: Frame[], settings: GifSettings): {
@@ -65,18 +66,18 @@ export function resolveOutputSize(frames: Frame[], settings: GifSettings): {
     targetW = Number(settings.widthMode)
   }
 
-  targetW = Math.min(MAX_OUTPUT_WIDTH, Math.max(16, Math.round(targetW)))
-  // Bound both dimensions, including tall phone videos and rotated frames.
-  targetW = Math.min(targetW, Math.max(16, Math.round(MAX_OUTPUT_WIDTH * srcW / srcH)))
-  const height = Math.min(MAX_OUTPUT_WIDTH, Math.max(16, Math.round((srcH / srcW) * targetW)))
-  return { width: targetW, height }
+  targetW = Math.min(MAX_OUTPUT_WIDTH, Math.max(settings.widthMode === 'original' ? 1 : 16, Math.round(Number.isFinite(targetW) ? targetW : srcW)))
+  const targetH = (srcH / srcW) * targetW
+  const scale = Math.min(1, MAX_OUTPUT_WIDTH / targetH)
+  return { width: Math.max(1, Math.round(targetW * scale)), height: Math.max(1, Math.round(targetH * scale)) }
 }
 
 export const MIN_FRAME_DELAY_MS = 20
 export const MAX_FRAME_DELAY_MS = 10000
 
 export function frameDelayMs(frame: Frame, settings: GifSettings): number {
-  return Math.max(MIN_FRAME_DELAY_MS, frame.delayMs ?? settings.delayMs)
+  const delay = frame.delayMs ?? settings.delayMs
+  return Math.max(MIN_FRAME_DELAY_MS, Number.isFinite(delay) ? delay : 120)
 }
 
 export function playbackSequence(frames: Frame[], playback: Playback): Frame[] {
@@ -101,6 +102,7 @@ export function downloadFileName(): string {
 }
 
 export function reorder<T>(list: T[], from: number, to: number): T[] {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= list.length || to >= list.length) return list
   if (from === to) return list
   const next = [...list]
   const [item] = next.splice(from, 1)

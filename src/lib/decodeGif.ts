@@ -8,7 +8,7 @@ export async function decodeGif(file: File, room: number): Promise<Frame[]> {
   const gif = parseGIF(await file.arrayBuffer())
   const blocks = gif.frames.filter(block => 'image' in block)
   const { width, height } = gif.lsd
-  if (!blocks.length || !width || !height || width * height > 16777216) {
+  if (!blocks.length || !width || !height || width > 16384 || height > 16384 || width * height > 16777216) {
     throw new Error(`${file.name}: GIF 크기나 프레임을 읽을 수 없습니다.`)
   }
   if (blocks.length > room) throw new Error(`${file.name}: ${blocks.length}프레임입니다. 남은 ${room}프레임 한도를 초과합니다.`)

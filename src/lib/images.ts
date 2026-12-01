@@ -15,13 +15,17 @@ export async function fileToFrame(file: File): Promise<Frame> {
   const url = URL.createObjectURL(file)
   try {
     const image = await loadImageElement(url)
+    const width = image.naturalWidth || image.width, height = image.naturalHeight || image.height
+    if (!width || !height || width > 16384 || height > 16384 || width * height > 16777216) {
+      throw new Error(`${file.name}: 이미지는 1~16384px, 총 1600만 픽셀 이내로 올려 주세요.`)
+    }
     return {
       id: crypto.randomUUID(),
       file,
       name: file.name,
       url,
-      width: image.naturalWidth || image.width,
-      height: image.naturalHeight || image.height,
+      width,
+      height,
       image,
     }
   } catch (error) {

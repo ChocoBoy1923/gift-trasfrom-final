@@ -55,7 +55,7 @@ function canvasToFile(canvas: HTMLCanvasElement, name: string): Promise<File> {
 
 export function captureTimes(start: number, end: number, fps: number, maxFrames: number): number[] {
   const span = Math.max(0, end - start)
-  if (!Number.isFinite(span) || span <= 0 || fps <= 0 || maxFrames < 1) return []
+  if (!Number.isFinite(start) || start < 0 || !Number.isFinite(span) || span <= 0 || !Number.isFinite(fps) || fps <= 0 || !Number.isInteger(maxFrames) || maxFrames < 1) return []
   const count = Math.min(maxFrames, Math.max(1, Math.ceil(span * fps)))
   const step = span / count
   return Array.from({ length: count }, (_, i) => start + step * i)

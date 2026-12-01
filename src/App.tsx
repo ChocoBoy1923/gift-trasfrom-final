@@ -51,8 +51,10 @@ export default function App() {
   const initialDocument = useMemo(() => ({ frames: [], settings: DEFAULT_SETTINGS, overlays: [createTextOverlay()] }), [])
   const { frames, setFrames, settings, setSettings, overlays, setOverlays, applyEdit, undo, redo, canUndo, canRedo } = useEditor(initialDocument)
   const [working, setWorking] = useState(false)
+  const [conversionActive, setConversionActive] = useState(false)
   const [capturing, setCapturing] = useState(false)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [selection, setSelected] = useState<Set<string>>(new Set())
+  const selected = useMemo(() => new Set([...selection].filter(id => frames.some(frame => frame.id === id))), [selection, frames])
   const importLock = useRef(false)
   const [tab, setTab] = useState<'image' | 'video'>('image')
   const [notice, setNotice] = useState<string | null>(null)
@@ -63,7 +65,7 @@ export default function App() {
   const busy = generating || working || capturing
   const abortRef = useRef<AbortController | null>(null)
   const framesRef = useRef(frames)
-  framesRef.current = frames
+  useEffect(() => { framesRef.current = frames }, [frames])
 
   const clearResult = useCallback(() => {
     setResult((current) => {
@@ -205,12 +207,10 @@ export default function App() {
     setWorking(true)
     try {
       const demo = await createDemoFrames()
-      setFrames(demo)
-      setOverlays((current) => {
-        const [first, ...rest] = current
-        if (!first || current.some((overlay) => overlay.text)) return current
-        return [{ ...first, text: '해양대 GIF 스튜디오', animation: 'typing' }, ...rest]
-      })
+      const [first, ...rest] = overlays
+      const nextOverlays = !first || overlays.some(overlay => overlay.text) ? overlays
+        : [{ ...first, text: '해양대 GIF 스튜디오', animation: 'typing' as const }, ...rest]
+      applyEdit({ frames: demo, overlays: nextOverlays })
       clearResult()
       setNotice('샘플 프레임 6장을 넣었습니다. 바로 생성해 보세요.')
     } catch { setError('샘플 이미지를 만들지 못했습니다. 다시 시도해 주세요.') }
@@ -218,24 +218,16 @@ export default function App() {
   }
 
   const onVideoCaptured = (captured: Frame[], fps: number) => {
-    setFrames(captured)
-    setSettings((current) => ({ ...current, delayMs: Math.max(20, Math.round(1000 / fps)) }))
+    applyEdit({ frames: captured, settings: { ...settings, delayMs: Math.max(20, Math.round(1000 / fps)) } })
     clearResult()
     setNotice(`동영상에서 ${captured.length}프레임을 캡처했습니다. 재생 속도를 ${fps.toFixed(1)} fps에 맞췄습니다.`)
   }
 
-  useEffect(() => {
-    setSelected(current => {
-      const next = new Set([...current].filter(id => frames.some(frame => frame.id === id)))
-      return next.size === current.size ? current : next
-    })
-  }, [frames])
-
   const restore = (action: () => void) => { action(); clearResult(); setSelected(new Set()) }
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement
-      if (busy || target.closest('input,textarea,select,[contenteditable=true]') || !(event.ctrlKey || event.metaKey)) return
+      const target = event.target
+      if (busy || (target instanceof Element && target.closest('input,textarea,select,[contenteditable=true]')) || !(event.ctrlKey || event.metaKey)) return
       if (event.key.toLowerCase() === 'z') {
         event.preventDefault(); (event.shiftKey ? redo : undo)(); clearResult(); setSelected(new Set())
       }
@@ -284,7 +276,7 @@ export default function App() {
     if (busy || !frames.length) return
     const controller = new AbortController()
     abortRef.current = controller
-    setWorking(true); setError(null)
+    setWorking(true); setConversionActive(true); setError(null)
     setNotice(`${format.toUpperCase()} 변환 중입니다.`)
     try {
       const options = { frames, settings, overlays, signal: controller.signal,
@@ -296,7 +288,7 @@ export default function App() {
     } catch (error) {
       if (controller.signal.aborted) setNotice('변환을 취소했습니다.')
       else setError(error instanceof Error ? error.message : '파일 변환에 실패했습니다.')
-    } finally { setWorking(false); if (abortRef.current === controller) abortRef.current = null }
+    } finally { setWorking(false); setConversionActive(false); if (abortRef.current === controller) abortRef.current = null }
   }
 
   return (
@@ -376,7 +368,7 @@ export default function App() {
       )}
 
       {working && <p className="notice" role="status">파일을 처리하고 있습니다. 잠시 기다려 주세요.</p>}
-      {working && abortRef.current && <button className="btn btn-ghost" onClick={() => abortRef.current?.abort()}>변환 취소</button>}
+      {conversionActive && <button className="btn btn-ghost" onClick={() => abortRef.current?.abort()}>변환 취소</button>}
       <EditorTools frames={frames} selected={new Set([...selected].filter(id => frames.some(frame => frame.id === id)))} disabled={busy}
         canUndo={canUndo} canRedo={canRedo} onUndo={() => restore(undo)} onRedo={() => restore(redo)}
         onTransform={action => void transform(action)} settings={settings}

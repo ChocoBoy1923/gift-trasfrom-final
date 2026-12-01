@@ -11,7 +11,7 @@ import type { Frame, GifResult, GifSettings, TextOverlay } from '../types'
 
 function yieldToUi(): Promise<void> {
   return new Promise((resolve) => {
-    requestAnimationFrame(() => resolve())
+    setTimeout(resolve, 0)
   })
 }
 
@@ -20,6 +20,17 @@ export function frameDelay(frame: Frame, index: number, total: number, settings:
   if (index === 0) delay += settings.firstHoldMs
   if (index === total - 1) delay += settings.lastHoldMs
   return Math.max(MIN_FRAME_DELAY_MS, delay)
+}
+
+/** Quantize cumulative timestamps rather than each frame independently to avoid fps drift. */
+export function gifFrameDelays(frames: Frame[], settings: GifSettings): number[] {
+  let ideal = 0, elapsed = 0
+  return frames.map((frame, index) => {
+    ideal += frameDelay(frame, index, frames.length, settings)
+    const delay = Math.max(MIN_FRAME_DELAY_MS, Math.round(ideal / 10) * 10 - elapsed)
+    elapsed += delay
+    return delay
+  })
 }
 
 /** Exact palette mapping avoids quantization when the rendered frame already fits GIF's 256 colors. */
@@ -55,11 +66,13 @@ export async function encodeGif(options: {
   if (frames.length === 0) {
     throw new Error('이미지가 없습니다.')
   }
-
-  await ensureFontsLoaded(overlays)
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 1280 || height > 1280) throw new Error('출력 크기는 가로·세로 1~1280px 범위여야 합니다.')
+  signal?.throwIfAborted()
+  await ensureFontsLoaded(overlays, signal)
 
   const sequence = playbackSequence(frames, settings.playback)
   const total = sequence.length
+  const delays = gifFrameDelays(sequence, settings)
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -105,7 +118,7 @@ export async function encodeGif(options: {
     for (const overlay of overlays) drawTextOverlay(ctx, overlay, width, height, i, total)
     const imageData = ctx.getImageData(0, 0, width, height)
     const rgba = new Uint8Array(imageData.data)
-    const delay = frameDelay(frame, i, total, settings)
+    const delay = delays[i]
     const identical = settings.optimize && pending && rgba.every((value, index) => value === pending!.rgba[index])
     if (identical) pending!.delay += delay
     else { flush(); pending = { rgba, delay } }

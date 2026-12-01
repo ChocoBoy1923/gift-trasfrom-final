@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { frameDelayMs, playbackSequence } from '../lib/format'
+import { playbackSequence } from '../lib/format'
+import { frameDelay } from '../lib/encodeGif'
 import {
   createTextOverlay,
   drawFitted,
@@ -127,7 +128,8 @@ export function TextPanel({
 
   const chars = Array.from(overlay.text)
   const aspect = outputSize.width > 0 ? outputSize.height / outputSize.width : 0.625
-  const previewH = Math.round(PREVIEW_W * aspect)
+  const previewW = Math.max(1, Math.round(PREVIEW_W * Math.min(1, 480 / (PREVIEW_W * aspect))))
+  const previewH = Math.max(1, Math.min(480, Math.round(previewW * aspect)))
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -135,12 +137,12 @@ export function TextPanel({
     if (!canvas || !ctx) return
 
     let index = 0
-    let cancelled = false
+    const controller = new AbortController()
     const sequence = playbackSequence(frames, settings.playback)
     const total = Math.max(1, sequence.length)
 
     const draw = () => {
-      if (cancelled) return
+      if (controller.signal.aborted) return
       const frame = sequence[index % total]
       if (frame) {
         drawFitted(ctx, frame.image, canvas.width, canvas.height, settings.fit, settings.background)
@@ -181,19 +183,23 @@ export function TextPanel({
 
     let timer = 0
     const tick = () => {
-      if (cancelled) return
-      const shown = sequence[index % total]
+      if (controller.signal.aborted) return
+      const shownIndex = index % total
+      const shown = sequence[shownIndex]
       draw()
-      const delay = shown ? frameDelayMs(shown, settings) : settings.delayMs
+      const cycles = Math.floor(index / total)
+      if (settings.loopMode === 'once' && cycles >= 1) return
+      if (settings.loopMode === 'count' && cycles >= settings.loopCount) return
+      const delay = shown ? frameDelay(shown, shownIndex, total, settings) : settings.delayMs
       timer = window.setTimeout(tick, Math.max(20, delay))
     }
 
-    void ensureFontsLoaded(overlays).then(dragging ? draw : tick)
+    void ensureFontsLoaded(overlays, controller.signal).then(dragging ? draw : tick).catch(() => {})
     return () => {
-      cancelled = true
+      controller.abort()
       window.clearTimeout(timer)
     }
-  }, [frames, overlays, activeId, settings, previewH, dragging, hovering])
+  }, [frames, overlays, activeId, settings, previewW, previewH, dragging, hovering])
 
   const toCanvasPoint = (event: PointerEvent<HTMLCanvasElement>) => {
     const canvas = event.currentTarget
@@ -561,8 +567,9 @@ export function TextPanel({
         <canvas
           ref={canvasRef}
           className={`${dragging ? 'is-dragging' : ''} ${hasText && !disabled ? 'is-draggable' : ''}`}
-          width={PREVIEW_W}
+          width={previewW}
           height={previewH}
+          style={{ width: 'auto', maxWidth: '100%', height: 'auto', maxHeight: 480, alignSelf: 'center' }}
           onPointerDown={onPointerDown}
           onPointerMove={(event) => {
             if (dragRef.current) moveTo(event.currentTarget, toCanvasPoint(event))

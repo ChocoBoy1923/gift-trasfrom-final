@@ -35,17 +35,21 @@ export function createTextOverlay(overrides: Partial<TextOverlay> = {}): TextOve
   }
 }
 
-export async function ensureFontLoaded(overlay: TextOverlay): Promise<void> {
+export async function ensureFontLoaded(overlay: TextOverlay, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
   if (!overlay.text.trim() || !document.fonts) return
-  try {
-    await document.fonts.load(fontString(overlay.style, 48), overlay.text)
-  } catch {
-    // Canvas falls back to the next family in the stack.
-  }
+  await new Promise<void>((resolve, reject) => {
+    const finish = () => { cleanup(); resolve() }
+    const abort = () => { cleanup(); reject(signal?.reason ?? new DOMException('취소되었습니다.', 'AbortError')) }
+    const timeout = setTimeout(finish, 3000)
+    const cleanup = () => { clearTimeout(timeout); signal?.removeEventListener('abort', abort) }
+    signal?.addEventListener('abort', abort, { once: true })
+    void document.fonts.load(fontString(overlay.style, 48), overlay.text).then(finish, finish)
+  })
 }
 
-export async function ensureFontsLoaded(overlays: TextOverlay[]): Promise<void> {
-  await Promise.all(overlays.map(ensureFontLoaded))
+export async function ensureFontsLoaded(overlays: TextOverlay[], signal?: AbortSignal): Promise<void> {
+  await Promise.all(overlays.map(overlay => ensureFontLoaded(overlay, signal)))
 }
 
 export function drawFitted(

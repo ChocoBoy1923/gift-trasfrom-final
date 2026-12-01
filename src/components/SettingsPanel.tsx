@@ -54,6 +54,7 @@ export function SettingsPanel({ settings, disabled, onChange }: SettingsPanelPro
           ))}
         </div>
       </label>
+      <p className="hint">프레임별 표시 시간이 지정되어 있으면 해당 시간을 사용합니다. 전체 애니메이션의 속도는 Speed 도구에서 조절하세요.</p>
 
       <fieldset className="field">
         <legend className="field-label">반복</legend>
@@ -86,7 +87,7 @@ export function SettingsPanel({ settings, disabled, onChange }: SettingsPanelPro
               disabled={disabled}
               value={settings.loopCount}
               onChange={(event) =>
-                set('loopCount', Math.max(2, Number(event.target.value) || 2))
+                set('loopCount', Math.min(99, Math.max(2, Math.trunc(Number(event.target.value) || 2))))
               }
             />
           </label>
@@ -150,7 +151,7 @@ export function SettingsPanel({ settings, disabled, onChange }: SettingsPanelPro
               disabled={disabled}
               value={settings.customWidth}
               onChange={(event) =>
-                set('customWidth', Math.max(16, Number(event.target.value) || 16))
+                set('customWidth', Math.min(1280, Math.max(16, Math.round(Number(event.target.value) || 16))))
               }
             />
           </label>
