@@ -53,6 +53,10 @@ export function useEditor(initial: Document) {
   const setFrames = useCallback((value: SetStateAction<Frame[]>) => update('frames', value), [update])
   const setSettings = useCallback((value: SetStateAction<GifSettings>) => update('settings', value), [update])
   const setOverlays = useCallback((value: SetStateAction<TextOverlay[]>) => update('overlays', value), [update])
+  const applyEdit = useCallback((change: Partial<Document>) => {
+    setHistory(current => boundHistory({ past: [...current.past, current.present].slice(-LIMIT),
+      present: { ...current.present, ...change }, future: [], key: '', time: 0 }))
+  }, [])
   const undo = useCallback(() => setHistory(current => current.past.length ? {
     past: current.past.slice(0, -1), present: current.past.at(-1)!,
     future: [current.present, ...current.future], key: '', time: 0,
@@ -61,6 +65,6 @@ export function useEditor(initial: Document) {
     past: [...current.past, current.present], present: current.future[0]!,
     future: current.future.slice(1), key: '', time: 0,
   } : current), [])
-  return { ...history.present, setFrames, setSettings, setOverlays, undo, redo,
+  return { ...history.present, setFrames, setSettings, setOverlays, applyEdit, undo, redo,
     canUndo: history.past.length > 0, canRedo: history.future.length > 0 }
 }

@@ -17,6 +17,7 @@ export type Frame = {
 }
 
 export type GifSettings = {
+  optimize?: boolean
   delayMs: number
   loopMode: LoopMode
   loopCount: number
@@ -29,6 +30,8 @@ export type GifSettings = {
   firstHoldMs: number
   lastHoldMs: number
 }
+
+export type TransformAction = 'left' | 'right' | 'half' | 'flip' | 'vertical'
 
 export type TextStyle = 'meme' | 'neon' | 'pop' | 'hand' | 'label'
 export type TextPosition = 'top' | 'center' | 'bottom' | 'custom'

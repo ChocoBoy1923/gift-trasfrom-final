@@ -7,7 +7,9 @@ import { PreviewPanel } from './components/PreviewPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { TextPanel } from './components/TextPanel'
 import { EditorTools } from './components/EditorTools'
-import { reduceFrames, transformFrames } from './lib/editor'
+import { reduceFrames, transformFrames, cropFrames, resizeFrames, sampleFrames, speedFrames, cutFrames } from './lib/editor'
+import { AdvancedTools, type DownsizeOptions } from './components/AdvancedTools'
+import { convertJpg, convertMp4, saveBlob } from './lib/convert'
 import { useEditor } from './lib/useEditor'
 import { VideoCapture } from './components/VideoCapture'
 import { encodeGif } from './lib/encodeGif'
@@ -26,6 +28,7 @@ import type {
   Frame,
   GifResult,
   GifSettings,
+  TransformAction,
 } from './types'
 
 const KMOU_URL = 'https://www.kmou.ac.kr/kmou/main.do'
@@ -46,7 +49,7 @@ const DEFAULT_SETTINGS: GifSettings = {
 
 export default function App() {
   const initialDocument = useMemo(() => ({ frames: [], settings: DEFAULT_SETTINGS, overlays: [createTextOverlay()] }), [])
-  const { frames, setFrames, settings, setSettings, overlays, setOverlays, undo, redo, canUndo, canRedo } = useEditor(initialDocument)
+  const { frames, setFrames, settings, setSettings, overlays, setOverlays, applyEdit, undo, redo, canUndo, canRedo } = useEditor(initialDocument)
   const [working, setWorking] = useState(false)
   const [capturing, setCapturing] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -151,7 +154,7 @@ export default function App() {
     return `${outputSize.width} × ${outputSize.height} · ${frames.length}장 → ${count}프레임 · ${formatDuration(duration)} · ${loop}`
   }, [frames, outputSize.height, outputSize.width, settings])
 
-  const generate = async () => {
+  const generate = async (exportSettings = settings) => {
     if (frames.length === 0 || busy) return
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -165,7 +168,7 @@ export default function App() {
     try {
       const next = await encodeGif({
         frames,
-        settings,
+        settings: exportSettings,
         overlays,
         width: outputSize.width,
         height: outputSize.height,
@@ -241,7 +244,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', shortcut)
   }, [busy, undo, redo, clearResult])
 
-  const transform = async (action: 'left' | 'right' | 'flip') => {
+  const transform = async (action: TransformAction) => {
     setWorking(true); setError(null)
     try {
       const changed = await transformFrames(frames.filter(frame => !selected.size || selected.has(frame.id)), action)
@@ -250,6 +253,50 @@ export default function App() {
       clearResult()
     } catch { setError('프레임 변환에 실패했습니다. 이미지 크기를 줄여 다시 시도해 주세요.') }
     finally { setWorking(false) }
+  }
+
+  const processFrames = async (operation: () => Promise<Frame[]>, nextSettings = settings) => {
+    if (busy || !frames.length) return
+    setWorking(true); setError(null)
+    try {
+      const next = await operation()
+      applyEdit({ frames: next, settings: nextSettings })
+      clearResult(); setSelected(new Set()); setNotice('편집을 적용했습니다. GIF를 생성해 저장하거나 실행 취소로 되돌릴 수 있습니다.')
+    } catch (error) { setError(error instanceof Error ? error.message : '편집을 적용하지 못했습니다.') }
+    finally { setWorking(false) }
+  }
+
+  const downsize = (options: DownsizeOptions) => {
+    void processFrames(async () => {
+      let next = options.remove ? sampleFrames(frames, settings, options.step) : frames
+      if (options.size || options.resolution) {
+        const width = Math.max(16, Math.round(Math.min(
+          options.size ? outputSize.width * options.percent / 100 : outputSize.width,
+          options.resolution ? options.maxWidth : Infinity,
+        )))
+        next = await resizeFrames(next, width)
+      }
+      return next
+    }, { ...settings, ...(options.size || options.resolution ? { widthMode: 'original' as const } : {}), optimize: false })
+  }
+
+  const convert = async (format: 'mp4' | 'jpg', frame: number) => {
+    if (busy || !frames.length) return
+    const controller = new AbortController()
+    abortRef.current = controller
+    setWorking(true); setError(null)
+    setNotice(`${format.toUpperCase()} 변환 중입니다.`)
+    try {
+      const options = { frames, settings, overlays, signal: controller.signal,
+        onProgress: (current: number, total: number) => setNotice(`MP4 변환 중 · ${current} / ${total}프레임`) }
+      const blob = format === 'mp4' ? await convertMp4(options) : await convertJpg(options, frame)
+      controller.signal.throwIfAborted()
+      saveBlob(blob, downloadFileName().replace(/\.gif$/, `.${format}`))
+      setNotice(`${format.toUpperCase()} 변환을 완료했습니다. 다운로드 파일을 확인하세요.`)
+    } catch (error) {
+      if (controller.signal.aborted) setNotice('변환을 취소했습니다.')
+      else setError(error instanceof Error ? error.message : '파일 변환에 실패했습니다.')
+    } finally { setWorking(false); if (abortRef.current === controller) abortRef.current = null }
   }
 
   return (
@@ -329,14 +376,21 @@ export default function App() {
       )}
 
       {working && <p className="notice" role="status">파일을 처리하고 있습니다. 잠시 기다려 주세요.</p>}
+      {working && abortRef.current && <button className="btn btn-ghost" onClick={() => abortRef.current?.abort()}>변환 취소</button>}
       <EditorTools frames={frames} selected={new Set([...selected].filter(id => frames.some(frame => frame.id === id)))} disabled={busy}
         canUndo={canUndo} canRedo={canRedo} onUndo={() => restore(undo)} onRedo={() => restore(redo)}
         onTransform={action => void transform(action)} settings={settings}
         onSettings={next => { setSettings(next); clearResult() }}
-        onOptimize={() => { setSettings(current => ({ ...current, widthMode: '320', quality: 'small' })); clearResult(); setNotice('320px / 64색을 적용했습니다. GIF를 생성하여 실제 용량을 확인하세요.') }}
+        onOptimize={() => { setSettings(current => ({ ...current, widthMode: '320', quality: 'small', optimize: false })); clearResult(); setNotice('320px / 64색을 적용했습니다. GIF를 생성하여 실제 용량을 확인하세요.') }}
         onReduce={() => { setFrames(current => reduceFrames(current, settings)); clearResult(); setSelected(new Set()) }}
         onSelectAll={() => setSelected(selected.size === frames.length ? new Set() : new Set(frames.map(frame => frame.id)))}
         onDelete={() => { setFrames(current => current.filter(frame => !selected.has(frame.id))); clearResult(); setSelected(new Set()) }} />
+      <AdvancedTools frames={frames} settings={settings} disabled={busy}
+        onCrop={options => void processFrames(() => cropFrames(frames, options), { ...settings, widthMode: 'original', background: options.background })}
+        onDownsize={downsize} onConvert={(format, frame) => void convert(format, frame)}
+        onOptimize={() => { const next = { ...settings, optimize: true, quality: 'max' as const }; setSettings(next); void generate(next) }}
+        onSpeed={factor => { applyEdit({ frames: speedFrames(frames, settings, factor), settings: { ...settings, firstHoldMs: Math.round(settings.firstHoldMs / factor), lastHoldMs: Math.round(settings.lastHoldMs / factor) } }); clearResult() }}
+        onCut={(startMs, endMs) => { applyEdit({ frames: cutFrames(frames, settings, startMs, endMs), settings: { ...settings, playback: 'forward', firstHoldMs: 0, lastHoldMs: 0 } }); clearResult(); setSelected(new Set()) }} />
       {notice && <p className="notice">{notice}</p>}
 
       {frames.length > 0 && (
@@ -397,7 +451,7 @@ export default function App() {
           settings={settings}
           disabled={busy}
           onChange={(next) => {
-            setSettings(next)
+            setSettings(next.quality !== settings.quality ? { ...next, optimize: false } : next)
             clearResult()
           }}
         />

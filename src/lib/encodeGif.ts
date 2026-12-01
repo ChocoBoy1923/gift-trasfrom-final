@@ -3,7 +3,6 @@ import {
   frameDelayMs,
   loopRepeatValue,
   MIN_FRAME_DELAY_MS,
-  playbackFrameCount,
   playbackSequence,
   QUALITY_COLORS,
 } from './format'
@@ -16,11 +15,31 @@ function yieldToUi(): Promise<void> {
   })
 }
 
-function frameDelay(frame: Frame, index: number, total: number, settings: GifSettings): number {
+export function frameDelay(frame: Frame, index: number, total: number, settings: GifSettings): number {
   let delay = frameDelayMs(frame, settings)
   if (index === 0) delay += settings.firstHoldMs
   if (index === total - 1) delay += settings.lastHoldMs
   return Math.max(MIN_FRAME_DELAY_MS, delay)
+}
+
+/** Exact palette mapping avoids quantization when the rendered frame already fits GIF's 256 colors. */
+export function exactPalette(rgba: Uint8Array): { palette: number[][]; index: Uint8Array } | null {
+  const colors = new Map<number, number>()
+  const palette: number[][] = []
+  const index = new Uint8Array(rgba.length / 4)
+  for (let i = 0; i < rgba.length; i += 4) {
+    const key = rgba[i] * 65536 + rgba[i + 1] * 256 + rgba[i + 2]
+    let entry = colors.get(key)
+    if (entry === undefined) {
+      if (palette.length === 256) return null
+      entry = palette.length
+      colors.set(key, entry)
+      palette.push([rgba[i], rgba[i + 1], rgba[i + 2]])
+    }
+    index[i / 4] = entry
+  }
+  if (palette.length === 1) palette.push([...palette[0]])
+  return { palette, index }
 }
 
 export async function encodeGif(options: {
@@ -51,8 +70,26 @@ export async function encodeGif(options: {
   ctx.imageSmoothingQuality = 'high'
 
   const gif = GIFEncoder()
-  const maxColors = QUALITY_COLORS[settings.quality]
+  const maxColors = settings.optimize ? 256 : QUALITY_COLORS[settings.quality]
   const repeat = loopRepeatValue(settings)
+  let pending: { rgba: Uint8Array; delay: number } | null = null
+  let encodedCount = 0
+  let durationMs = 0
+  const flush = () => {
+    if (!pending) return
+    const exact = settings.optimize ? exactPalette(pending.rgba) : null
+    const palette = exact?.palette ?? quantize(pending.rgba, maxColors)
+    const index = exact?.index ?? applyPalette(pending.rgba, palette)
+    let remaining = pending.delay
+    while (remaining > 0) {
+      const delay = Math.min(655350, remaining)
+      gif.writeFrame(index, width, height, { palette, delay, repeat })
+      encodedCount++
+      durationMs += Math.round(delay / 10) * 10
+      remaining -= delay
+    }
+    pending = null
+  }
 
   for (let i = 0; i < sequence.length; i += 1) {
     if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError')
@@ -62,21 +99,18 @@ export async function encodeGif(options: {
 
     onProgress(i + 1, total)
     await yieldToUi()
+    if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError')
 
     drawFitted(ctx, frame.image, width, height, settings.fit, settings.background)
     for (const overlay of overlays) drawTextOverlay(ctx, overlay, width, height, i, total)
     const imageData = ctx.getImageData(0, 0, width, height)
     const rgba = new Uint8Array(imageData.data)
-    const palette = quantize(rgba, maxColors)
-    const index = applyPalette(rgba, palette)
-
-    gif.writeFrame(index, width, height, {
-      palette,
-      delay: frameDelay(frame, i, total, settings),
-      repeat,
-    })
+    const delay = frameDelay(frame, i, total, settings)
+    const identical = settings.optimize && pending && rgba.every((value, index) => value === pending!.rgba[index])
+    if (identical) pending!.delay += delay
+    else { flush(); pending = { rgba, delay } }
   }
-
+  flush()
   gif.finish()
   onProgress(total, total)
 
@@ -91,10 +125,7 @@ export async function encodeGif(options: {
     url,
     width,
     height,
-    frameCount: playbackFrameCount(frames.length, settings.playback),
-    durationMs: sequence.reduce(
-      (sum, frame, i) => sum + frameDelay(frame, i, sequence.length, settings),
-      0,
-    ),
+    frameCount: encodedCount,
+    durationMs,
   }
 }
